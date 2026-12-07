@@ -1,4 +1,6 @@
+from datetime import datetime, timezone, timedelta
 from flask import Blueprint, request, jsonify
+from psycopg2 import errors as pg_errors
 from .models import User, Specialty, Doctor, Appointment
 from .auth import hash_password, verify_password, generate_token, token_required, role_required
 from .validation import (
@@ -9,9 +11,33 @@ from .validation import (
     validate_status_update,
     validate_doctor_create
 )
-from .extensions import socket_io
+from .extensions import socket_io, user_room
+from .lock import acquire_lock
+from .database import query_db
 
 api_bp = Blueprint('api', __name__)
+VN_TZ = timezone(timedelta(hours=7))
+
+# Bảng chuyển trạng thái hợp lệ cho Bác sĩ
+ALLOWED_TRANSITIONS = {
+    'PENDING': {'CONFIRMED', 'CANCELLED'},
+    'CONFIRMED': {'COMPLETED'},   # đã xác nhận thì bác sĩ không được huỷ
+    'COMPLETED': set(),
+    'CANCELLED': set(),
+}
+
+def parse_appt_datetime(date_str, time_str):
+    try:
+        return datetime.strptime(f"{date_str} {time_str}", '%Y-%m-%d %H:%M').replace(tzinfo=VN_TZ)
+    except (TypeError, ValueError):
+        return None
+
+def status_changed_response():
+    return error_response(
+        "status_changed",
+        "Trạng thái lịch hẹn vừa được thay đổi bởi thao tác khác. Vui lòng tải lại.",
+        status_code=409
+    )
 
 def error_response(code, message, details=None, status_code=400):
     return jsonify({
@@ -115,35 +141,51 @@ def book_appointment(current_user):
     doctor = Doctor.find_by_id(doctor_id)
     if not doctor:
         return error_response("not_found", "Doctor not found.", status_code=404)
+    if not doctor.get('available'):
+        return error_response("doctor_unavailable", "This doctor is not accepting appointments.", status_code=422)
 
     date = data['date'].strip()
     time = data['time'].strip()
-    reason = data.get('reason', '').strip()
+    reason = (data.get('reason') or '').strip()
 
-    # Slot already booked?
-    if Appointment.check_conflict(doctor_id, date, time):
-        return error_response(
-            code="appointment_conflict",
-            message="This doctor is already booked at this time.",
-            details={},
-            status_code=409
-        )
+    lock_key = f"lock:doctor:{doctor_id}:{date}:{time}"
+    with acquire_lock(lock_key, timeout=15) as acquired:
+        if not acquired:
+            return error_response(
+                code="slot_blocked",
+                message="Khung giờ này đang có người thao tác hoặc đặt lịch. Vui lòng thử lại sau.",
+                details={},
+                status_code=409
+            )
 
-    appt_id = Appointment.create(
-        patient_id=current_user['user_id'],
-        doctor_id=doctor_id,
-        date=date,
-        time=time,
-        reason=reason
-    )
+        # Slot already booked?
+        if Appointment.check_conflict(doctor_id, date, time):
+            return error_response(
+                code="appointment_conflict",
+                message="This doctor is already booked at this time.",
+                details={},
+                status_code=409
+            )
+
+        try:
+            appt_id = Appointment.create(
+                patient_id=current_user['user_id'],
+                doctor_id=doctor_id,
+                date=date,
+                time=time,
+                reason=reason
+            )
+        except pg_errors.UniqueViolation:
+            # Chốt chặn cuối ở DB (unique index uq_appointments_doctor_slot)
+            return error_response("appointment_conflict", "This doctor is already booked at this time.", status_code=409)
 
     created_appt = Appointment.find_by_id(appt_id)
 
-    # Bắn socket thông báo lịch khám mới tới bác sĩ
+    # Bắn socket thông báo lịch khám mới CHỈ tới bác sĩ được đặt
     socket_io.emit('new_appt_created', {
         'appointment': created_appt,
         'doctor_id': created_appt['doctor_id']
-    })
+    }, to=user_room(doctor['user_id']))
     
     return jsonify({
         "message": "Appointment booked successfully.",
@@ -170,7 +212,17 @@ def cancel_appointment(current_user, appointment_id):
     if current_user['role'] != 'PATIENT' or appt['patient_id'] != current_user['user_id']:
         return error_response("forbidden", "You can only cancel your own appointments.", status_code=403)
 
-    Appointment.delete(appointment_id)
+    if appt['status'] != 'PENDING':
+        return error_response(
+            "validation_failed",
+            f"Không thể huỷ lịch hẹn đang ở trạng thái '{appt['status']}'.",
+            {"status": f"Appointment is already {appt['status']}."},
+            status_code=422
+        )
+
+    # Huỷ mềm: giữ bản ghi + lịch sử thanh toán (không DELETE)
+    if not Appointment.cancel(appointment_id):
+       return status_changed_response()
     return "", 204
 
 @api_bp.patch('/appointments/<int:appointment_id>')
@@ -200,44 +252,55 @@ def edit_appointment(current_user, appointment_id):
     if errors:
         return error_response("validation_failed", "The request body is invalid.", errors, status_code=422)
 
-    new_doctor_id = int(data['doctor_id']) if 'doctor_id' in data else appt['doctor_id']
-    new_date = data.get('date', appt['date']).strip()
-    new_time = data.get('time', appt['time']).strip()
-    new_reason = data.get('reason', appt['reason'] or '').strip()
+    new_doctor_id = int(data['doctor_id']) if data.get('doctor_id') is not None else appt['doctor_id']
+    new_date = (data.get('date') or appt['date']).strip()
+    new_time = (data.get('time') or appt['time']).strip()
+    new_reason = (data['reason'] if data.get('reason') is not None else (appt['reason'] or '')).strip()
 
-    from datetime import datetime as dt, timezone, timedelta
-    VN_TZ = timezone(timedelta(hours=7))
-    try:
-        appt_dt = dt.strptime(f"{new_date} {new_time}", '%Y-%m-%d %H:%M').replace(tzinfo=VN_TZ)
-        if appt_dt <= dt.now(VN_TZ):
-            return error_response(
-                "validation_failed",
-                "Không thể đặt lịch hẹn vào thời điểm đã qua. Vui lòng chọn ngày và giờ trong tương lai.",
-                {"datetime": "Appointment datetime must be in the future."},
-                status_code=422
-            )
-    except ValueError:
-        pass
+    if new_doctor_id != appt['doctor_id']:
+        new_doctor = Doctor.find_by_id(new_doctor_id)
+        if not new_doctor:
+            return error_response("not_found", "Doctor not found.", status_code=404)
+        if not new_doctor.get('available'):
+            return error_response("doctor_unavailable", "This doctor is not accepting appointments.", status_code=422)
+
+    appt_dt = parse_appt_datetime(new_date, new_time)
+    if appt_dt is None:
+        return error_response("validation_failed", "Invalid date/time.", {"datetime": "Invalid date or time."}, status_code=422)
+    if appt_dt <= datetime.now(VN_TZ):
+        return error_response(
+            "validation_failed",
+            "Không thể đặt lịch hẹn vào thời điểm đã qua. Vui lòng chọn ngày và giờ trong tương lai.",
+            {"datetime": "Appointment datetime must be in the future."},
+            status_code=422
+        )
 
     conflict_sql = """
         SELECT id FROM appointments
         WHERE doctor_id = ? AND date = ? AND time = ? AND status != 'CANCELLED' AND id != ?
     """
-    from .database import query_db
-    if query_db(conflict_sql, (new_doctor_id, new_date, new_time, appointment_id), one=True):
-        return error_response(
-            "appointment_conflict",
-            "This doctor is already booked at this time.",
-            {},
-            status_code=409
-        )
-      
-    Appointment.update(appointment_id, new_doctor_id, new_date, new_time, new_reason)
+    lock_key = f"lock:doctor:{new_doctor_id}:{new_date}:{new_time}"
+    with acquire_lock(lock_key, timeout=15) as acquired:
+        if not acquired:
+            return error_response(
+                "slot_blocked",
+                "Khung giờ này đang có người thao tác hoặc đặt lịch. Vui lòng thử lại sau.",
+                status_code=409
+            )
+        if query_db(conflict_sql, (new_doctor_id, new_date, new_time, appointment_id), one=True):
+            return error_response("appointment_conflict", "This doctor is already booked at this time.", status_code=409)
+        try:
+            updated = Appointment.update(appointment_id, new_doctor_id, new_date, new_time, new_reason)
+        except pg_errors.UniqueViolation:
+            return error_response("appointment_conflict", "This doctor is already booked at this time.", status_code=409)
+        if not updated:
+            return status_changed_response()
+
     updated_appt = Appointment.find_by_id(appointment_id)
     return jsonify({
-        "message": "Appointment created successfully.",
+        "message": "Appointment updated successfully.",
         "appointment": updated_appt
-      }), 200
+    }), 200
 
 # 8. View Appointments (Doctor) - GET /api/doctor/appointments
 @api_bp.get('/doctor/appointments')
@@ -281,24 +344,29 @@ def update_appointment_status(current_user, appointment_id):
     prescription = data.get('prescription')
     current_status = appt['status']
 
-    # Quy tắc nghiệp vụ y tế:
-    # 1. Lịch PENDING cần được Bác sĩ Xác nhận (CONFIRMED) trước khi Hoàn thành (COMPLETED)
-    if status == 'COMPLETED' and current_status == 'PENDING':
+    # Quy tắc nghiệp vụ y tế (xem ALLOWED_TRANSITIONS):
+    # - PENDING   -> CONFIRMED | CANCELLED
+    # - CONFIRMED -> COMPLETED (chỉ khi đã đến giờ khám); bác sĩ không được huỷ lịch đã xác nhận
+    # - COMPLETED / CANCELLED: trạng thái cuối, không đổi được nữa
+    if status not in ALLOWED_TRANSITIONS.get(current_status, set()):
+        if current_status in ('COMPLETED', 'CANCELLED'):
+            message = f"Không thể thay đổi trạng thái của lịch hẹn đã ở trạng thái '{current_status}'."
+        elif status == 'COMPLETED':
+            message = "Lịch hẹn cần được Bác sĩ xác nhận (CONFIRMED) trước khi đánh dấu hoàn thành khám."
+        elif current_status == 'CONFIRMED' and status == 'CANCELLED':
+            message = "Lịch hẹn đã được xác nhận, Bác sĩ không thể huỷ."
+        else:
+            message = f"Không thể chuyển trạng thái từ '{current_status}' sang '{status}'."
         return error_response(
             "validation_failed",
-            "Lịch hẹn cần được Bác sĩ xác nhận (CONFIRMED) trước khi đánh dấu hoàn thành khám.",
-            {"status": "Appointment must be confirmed before it can be marked as completed."},
+            message,
+            {"status": f"Transition {current_status} -> {status} is not allowed."},
             status_code=422
         )
 
-    # 2. Khi đã xác nhận khám (CONFIRMED), Bác sĩ không thể hủy lịch khám nữa
-    if current_status == 'CONFIRMED' :
-        from datetime import datetime, timezone, timedelta
-        VN_TZ = timezone(timedelta(hours=7))
-        appt_dt = datetime.strptime(f"{appt['date']} {appt['time']}", '%Y-%m-%d %H:%M').replace(tzinfo=VN_TZ)
-        now_vn = datetime.now(VN_TZ)
-        
-        if now_vn < appt_dt:
+    if status == 'COMPLETED':
+        appt_dt = parse_appt_datetime(appt['date'], appt['time'])
+        if appt_dt is not None and datetime.now(VN_TZ) < appt_dt:
             return error_response(
                 "validation_failed",
                 "Chưa đến thời gian hẹn khám. Bác sĩ chỉ có thể đánh dấu hoàn tất khi ca khám đã hoặc đang diễn ra.",
@@ -306,16 +374,8 @@ def update_appointment_status(current_user, appointment_id):
                 status_code=422
             )
 
-    # 3. Lịch đã kết thúc (COMPLETED hoặc CANCELLED) không thể sửa đổi
-    if current_status in ['COMPLETED', 'CANCELLED']:
-        return error_response(
-            "validation_failed",
-            f"Không thể thay đổi trạng thái của lịch hẹn đã ở trạng thái '{current_status}'.",
-            {"status": f"Appointment is already {current_status}."},
-            status_code=422
-        )
-
-    Appointment.update_status(appointment_id, status, diagnosis, prescription)
+    if not Appointment.update_status(appointment_id, status, current_status, diagnosis, prescription):
+         return status_changed_response()
     updated_appt = Appointment.find_by_id(appointment_id)
 
     socket_io.emit('appointment_updated', {
@@ -324,7 +384,7 @@ def update_appointment_status(current_user, appointment_id):
         'diagnosis': diagnosis,
         'prescription': prescription,
         'patient_id': appt['patient_id']
-    })
+    }, to=user_room(appt['patient_id']))   # chỉ gửi cho đúng bệnh nhân
  
     return jsonify({
         "message": "Appointment status updated successfully.",
@@ -384,7 +444,14 @@ def delete_doctor(current_user, doctor_id):
     if not doctor:
         return error_response("not_found", "Doctor not found.", status_code=404)
 
-    Doctor.delete(doctor_id)
+    try:
+        Doctor.delete(doctor_id)
+    except pg_errors.ForeignKeyViolation:
+        return error_response(
+            "doctor_has_payments",
+            "Bác sĩ có lịch hẹn đã thanh toán, không thể xoá. Hãy chuyển sang trạng thái ngừng nhận lịch.",
+            status_code=409
+        )
     return "", 204
 
 @api_bp.get('/admin/patients')

@@ -88,8 +88,9 @@ class Doctor:
         doc = query_db("SELECT user_id FROM doctors WHERE id = ?", (doctor_id,), one=True)
         if not doc:
             return False
-        # Delete doctor and corresponding user
-        execute_db("DELETE FROM doctors WHERE id = ?", (doctor_id,))
+        # Xoá user -> doctors cascade theo FK, chạy trong 1 câu lệnh nên nguyên tử.
+        # Nếu bác sĩ có lịch hẹn đã thanh toán, FK RESTRICT của payment_transactions
+        # sẽ ném IntegrityError -> route trả 409 thay vì xoá mất lịch sử thanh toán.
         execute_db("DELETE FROM users WHERE id = ?", (doc['user_id'],))
         return True
 
@@ -128,15 +129,16 @@ class Appointment:
             (patient_id, doctor_id, date, time, reason)
         )
         return last_id
+    
     @staticmethod
     def update(appointment_id, doctor_id, date, time, reason):
         _, row_count = execute_db(
             """UPDATE appointments
                SET doctor_id = ?, date = ?, time = ?, reason = ?
-               WHERE id = ?""",
-            (doctor_id, date, time, reason, appointment_id)
-        )
+               WHERE id = ? AND status ='PENDING' """,
+            (doctor_id, date, time, reason, appointment_id) )
         return row_count > 0
+    
     @staticmethod
     def find_by_id(appointment_id):
         sql = """
@@ -187,20 +189,48 @@ class Appointment:
         return query_db(sql, (doctor_id,))
 
     @staticmethod
-    def update_status(appointment_id, status, diagnosis=None, prescription=None):
+    def update_status(appointment_id, new_status, expected_status, diagnosis=None, prescription=None):
         sql = """
               UPDATE appointments 
               SET status = ?, 
                   diagnosis = COALESCE(?, diagnosis),
                   prescription = COALESCE(?, prescription)
-              WHERE id = ?
+              WHERE id = ? AND status = ?
               """
 
         _, row_count = execute_db(
-            sql, (status, diagnosis, prescription, appointment_id))
+            sql, (new_status, diagnosis, prescription, appointment_id, expected_status))
+        return row_count > 0
+
+    @staticmethod
+    def cancel(appointment_id):
+        """Huỷ mềm: giữ lại bản ghi (và lịch sử thanh toán), chỉ đổi status."""
+        _, row_count = execute_db(
+            """UPDATE appointments SET status = 'CANCELLED'
+               WHERE id = ? AND status = 'PENDING'""",
+            (appointment_id,)
+        )
         return row_count > 0
 
     @staticmethod
     def delete(appointment_id):
         _, row_count = execute_db("DELETE FROM appointments WHERE id = ?", (appointment_id,))
         return row_count > 0
+
+class PaymentTransaction:
+    @staticmethod
+    def find_by_sepay_id(sepay_transaction_id):
+        sql = "SELECT * FROM payment_transactions WHERE sepay_transaction_id = ? "
+        return query_db(sql, (str(sepay_transaction_id),), one = True)
+
+    @staticmethod
+    def create(appointment_id, sepay_transaction_id, amount, transfer_type="in", content ="", gateway=""):
+        sql = """
+            INSERT INTO payment_transactions (appointment_id, sepay_transaction_id, amount, transfer_type, content, gateway)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """
+        last_id, row_count = execute_db(sql, (appointment_id, str(sepay_transaction_id), amount, transfer_type, content, gateway))
+        return last_id
+
+
+

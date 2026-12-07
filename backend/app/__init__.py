@@ -3,26 +3,42 @@ from flask import Flask, jsonify
 from .extensions import socket_io
 from flask_cors import CORS
 from dotenv import load_dotenv
-from .database import close_db, init_db, seed_db, get_db_path, is_postgres
+from .database import close_db, init_db, seed_db, get_db_url
 from .routes import api_bp
+from .payment import payment_bp
+from . import sockets  # noqa: F401  (đăng ký socket event handlers)
 
 load_dotenv()
 
 def create_app(test_config=None):
     app = Flask(__name__)
 
-    # Default configuration
+    # Default configuration (KHÔNG có secret mặc định: thiếu env thì app dừng ngay)
     app.config.from_mapping(
-        SECRET_KEY=os.environ.get('SECRET_KEY', 'default-dev-secret-key-32768'),
-        JWT_SECRET_KEY=os.environ.get('JWT_SECRET_KEY', 'default-jwt-secret-key-clinic'),
-        DATABASE_URL=os.environ.get('DATABASE_URL', 'clinic.db'),
+        SECRET_KEY=os.environ.get('SECRET_KEY'),
+        JWT_SECRET_KEY=os.environ.get('JWT_SECRET_KEY'),
+        DATABASE_URL=os.environ.get('DATABASE_URL'),
+        REDIS_URL=os.environ.get('REDIS_URL', 'redis://localhost:6379/0'),
     )
 
     if test_config:
         app.config.update(test_config)
 
-    # Enable CORS for React frontend (Vite :5173 and others)
-    CORS(app, resources={r"/api/*": {"origins": "*"}}, supports_credentials=True)
+    if not app.config.get('DATABASE_URL'):
+        raise RuntimeError("DATABASE_URL is required (PostgreSQL connection string)")
+    if not app.config.get('JWT_SECRET_KEY'):
+        raise RuntimeError("JWT_SECRET_KEY is required")
+    if not app.config.get('SECRET_KEY'):
+        app.config['SECRET_KEY'] = app.config['JWT_SECRET_KEY']
+
+    # CORS: giới hạn theo env CORS_ORIGINS (phân tách bằng dấu phẩy)
+    cors_origins = [o.strip() for o in os.environ.get(
+        'CORS_ORIGINS', 'http://localhost:5173,http://127.0.0.1:5173'
+    ).split(',') if o.strip()]
+    app.config['CORS_ORIGINS'] = cors_origins
+    CORS(app, resources={r"/api/*": {"origins": cors_origins}})
+
+    app.register_blueprint(payment_bp, url_prefix='/api')
 
     # Register Blueprint with prefix /api
     app.register_blueprint(api_bp, url_prefix='/api')
@@ -71,17 +87,10 @@ def create_app(test_config=None):
             }
         }), 500
 
-    # Auto-initialize DB if not yet created (SQLite only; PostgreSQL should be migrated/initialized explicitly)
-    with app.app_context():
-        if not is_postgres():
-            db_path = get_db_path()
-            if not os.path.exists(db_path):
-                try:
-                    init_db(db_path)
-                    seed_db(db_path)
-                except Exception as ex:
-                    print(f"[create_app] Database initialization notice: {ex}")
+    # Auto-initialize DB check (PostgreSQL)
+    # Schema and initial data can be seeded using `python seed.py`
 
-    socket_io.init_app(app)
+
+    socket_io.init_app(app, cors_allowed_origins=cors_origins)
 
     return app

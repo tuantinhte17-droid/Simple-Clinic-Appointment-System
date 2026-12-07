@@ -6,9 +6,13 @@ from flask import request, jsonify, current_app
 from werkzeug.security import generate_password_hash, check_password_hash
 
 def get_jwt_secret():
+    secret = None
     if current_app:
-        return current_app.config.get('JWT_SECRET_KEY') or os.environ.get('JWT_SECRET_KEY', 'default-jwt-secret-key')
-    return os.environ.get('JWT_SECRET_KEY', 'default-jwt-secret-key')
+        secret = current_app.config.get('JWT_SECRET_KEY')
+    secret = secret or os.environ.get('JWT_SECRET_KEY')
+    if not secret:
+        raise RuntimeError("JWT_SECRET_KEY is not configured")
+    return secret
 
 def hash_password(password):
     return generate_password_hash(password)

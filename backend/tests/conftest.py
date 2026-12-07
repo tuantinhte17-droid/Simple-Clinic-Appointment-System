@@ -6,28 +6,39 @@ import pytest
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from app import create_app
-from app.database import init_db, seed_db
+from urllib.parse import urlparse
+from app.database import init_db, seed_db, execute_db
+
+
+def _is_dedicated_test_db(db_url):
+    """Chỉ reset dữ liệu khi chắc chắn là DB test (tránh xoá nhầm DB dev/production)."""
+    if os.environ.get('TEST_DATABASE_URL'):
+        return True
+    db_name = urlparse(db_url or '').path.lstrip('/')
+    return 'test' in db_name.lower()
+
 
 @pytest.fixture
 def app():
-    # Create a temporary file to isolate the database for each test session
-    db_fd, db_path = tempfile.mkstemp(suffix='.db')
-    
+    test_db_url = os.environ.get('TEST_DATABASE_URL') or os.environ.get('DATABASE_URL')
+
     app = create_app({
         'TESTING': True,
-        'DATABASE_URL': db_path,
+        'DATABASE_URL': test_db_url,
         'JWT_SECRET_KEY': 'test-secret-key-for-pytest-super-secure-32-chars-long'
     })
 
     with app.app_context():
-        init_db(db_path)
-        seed_db(db_path)
+        init_db()
+        if _is_dedicated_test_db(test_db_url):
+            # Reset để mỗi test chạy trên dữ liệu seed sạch (test lặp lại không bị 409)
+            execute_db(
+                "TRUNCATE payment_transactions, appointments, doctors, users, specialties "
+                "RESTART IDENTITY CASCADE"
+            )
+        seed_db()
 
     yield app
-
-    os.close(db_fd)
-    if os.path.exists(db_path):
-        os.unlink(db_path)
 
 @pytest.fixture
 def client(app):
