@@ -44,11 +44,21 @@ const Login = () => {
 
   return (
     <div className="auth-page">
-      <div className="card auth-card">
+      <aside className="auth-aside" aria-hidden="true">
+        <div className="auth-aside-inner">
+          <img src="/images/logo.webp" alt="" className="auth-aside-logo" />
+          <p className="auth-aside-quote">Đặt khám trước, đến nơi là vào khám.</p>
+          <ul className="auth-aside-list">
+            <li>4 chuyên khoa, bác sĩ phụ trách riêng</li>
+            <li>Giữ giờ khám bằng đặt cọc 50.000đ qua QR</li>
+            <li>Nhận xác nhận ngay khi thanh toán xong</li>
+          </ul>
+        </div>
+      </aside>
+      <div className="auth-card">
         <div className="auth-header">
-          <div className="auth-icon">🔐</div>
-          <h2>Đăng nhập Hệ thống</h2>
-          <p>Truy cập tài khoản để đặt lịch và quản lý hồ sơ khám</p>
+          <h1>Đăng nhập</h1>
+          <p>Dùng email đã đăng ký để đặt và theo dõi lịch khám.</p>
         </div>
 
         {error && <div className="alert alert-danger">{error}</div>}
@@ -84,14 +94,14 @@ const Login = () => {
             />
           </div>
 
-          <button type="submit" className="btn btn-primary btn-block" disabled={loading}>
-            {loading ? 'Đang xử lý đăng nhập...' : 'Đăng nhập'}
+          <button type="submit" className="btn btn-primary btn-block btn-lg" disabled={loading}>
+            {loading ? 'Đang đăng nhập...' : 'Đăng nhập'}
           </button>
         </form>
 
 
         <div className="auth-footer">
-          Chưa có tài khoản bệnh nhân? <Link to="/register">Đăng ký ngay</Link>
+          Chưa có tài khoản? <Link to="/register">Tạo tài khoản bệnh nhân</Link>
         </div>
       </div>
     </div>

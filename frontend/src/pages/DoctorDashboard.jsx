@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
-import { io } from "socket.io-client";
+import { createSocket } from '../services/socket';
+import { toLocalDateTime, formatDateVN } from '../utils/datetime';
 import Loading from '../components/Loading';
 
 const statusBadges = {
@@ -10,14 +11,10 @@ const statusBadges = {
   CANCELLED: { label: 'Đã hủy', class: 'badge-cancelled' }
 };
 
-const isAppointmentTimeReached =(dateStr, timeStr) => {
-  if (!dateStr || !timeStr) return false;
-  const now = new Date();
-  const [h,m] = timeStr.split(':').map(Number);
-  const apptDate = new Date(dateStr);
-  apptDate.setHours(h, m, 0, 0);
-  // Trả về true nếu thời gian hiện tại đã lớn hơn hoặc bằng giờ hẹn
-  return now >= apptDate;
+// true nếu thời gian hiện tại đã lớn hơn hoặc bằng giờ hẹn
+const isAppointmentTimeReached = (dateStr, timeStr) => {
+  const apptDate = toLocalDateTime(dateStr, timeStr);
+  return !!apptDate && new Date() >= apptDate;
 };
 
 
@@ -45,11 +42,29 @@ const DoctorDashboard = () => {
 
   useEffect(() => {
     loadAppointments();
-    const socket_url = import.meta.env.VITE_BACKEND_URL || "http://localhost:5005"; 
-    const socket = io(socket_url);
-    socket.on('new_appt_created', (data) => {
-      loadAppointments(true)
+    const socket = createSocket();
+    if (!socket) return undefined;
+    // Bệnh nhân vừa đặt lịch mới với bác sĩ này
+    socket.on('new_appt_created', () => {
+      loadAppointments(true);
+      setMessage({ type: 'success', text: 'Có lịch hẹn mới vừa được đặt.' });
     });
+    // Bệnh nhân huỷ / sửa lịch, hoặc đặt cọc thành công -> tải lại danh sách
+    const CHANGE_TEXT = {
+      cancelled: 'đã bị bệnh nhân huỷ',
+      updated: 'vừa được bệnh nhân cập nhật',
+      reassigned: 'đã được bệnh nhân chuyển sang bác sĩ khác',
+      paid: 'đã được đặt cọc và tự động xác nhận'
+    };
+    socket.on('appointment_changed', (data) => {
+      loadAppointments(true);
+      setMessage({
+        type: 'success',
+        text: `Lịch hẹn #${data.appointment_id} ${CHANGE_TEXT[data.action] || 'vừa thay đổi'}.`
+      });
+    });
+    // Mất kết nối rồi nối lại -> đồng bộ lại, tránh bỏ sót sự kiện
+    socket.on('connect', () => loadAppointments(true));
     return () => socket.disconnect();
   }, []);
 
@@ -74,7 +89,7 @@ const DoctorDashboard = () => {
       await api.updateAppointmentStatus(appointmentId, newStatus);
       setMessage({
         type: 'success',
-        text: `Đã cập nhật trạng thái lịch hẹn sang "${statusBadges[newStatus]?.label || newStatus}" thành công!`
+        text: `Đã chuyển lịch hẹn sang "${statusBadges[newStatus]?.label || newStatus}".`
       });
 
       // Update local state with updated appointment
@@ -97,7 +112,7 @@ const DoctorDashboard = () => {
     try {
       setUpdatingId(completingAppt.id);
       await api.updateAppointmentStatus(completingAppt.id, 'COMPLETED', {diagnosis, prescription});
-      setMessage({type: "success", text:"Đã hoàn thành ca khám"});
+      setMessage({ type: 'success', text: 'Đã lưu kết quả khám.' });
       setAppointments((prev) => prev.map((a) => a.id === completingAppt.id ?
                {...a, status: 'COMPLETED', diagnosis, prescription} : a) );
 
@@ -126,8 +141,8 @@ const DoctorDashboard = () => {
     <div className="page-container">
       <div className="page-header">
         <div>
-          <h2>Thông tin chung</h2>
-          <p>Quản lý danh sách bệnh nhân và cập nhật trạng thái các buổi khám</p>
+          <h1>Lịch khám phụ trách</h1>
+          <p>Duyệt lịch mới, ghi kết quả khám cho bệnh nhân.</p>
         </div>
       </div>
 
@@ -176,11 +191,8 @@ const DoctorDashboard = () => {
 
       {/* Thông báo dạng Toast nổi hiện đại có icon & nút tắt */}
       {message.text && (
-        <div className ={`toast-message toast-${message.type}`}>
-          <span className= 'toast-icon'>
-            {message.type === 'success' ? '✅' : '⚠️'}
-          </span>
-          <span className="toast-message-1">{message.text}</span>
+        <div className={`toast toast-${message.type}`} role="status">
+          <span>{message.text}</span>
           <button
             type="button"
             className= "toast-close"
@@ -197,15 +209,14 @@ const DoctorDashboard = () => {
       {error && !loading && (
         <div className="alert alert-danger">
           <p>{error}</p>
-          <button className="btn btn-outline btn-sm" onClick={loadAppointments} style={{ marginTop: '0.5rem' }}>
+          <button className="btn btn-outline btn-sm" onClick={() => loadAppointments()} style={{ marginTop: '0.5rem' }}>
             Thử lại
           </button>
         </div>
       )}
 
       {!loading && !error && filteredAppointments.length === 0 && (
-        <div className="empty-state card">
-          <div className="empty-icon">🩺</div>
+        <div className="empty-state">
           <h3>Hiện tại không có lịch hẹn nào {filterStatus !== 'ALL' ? `ở trạng thái ${statusBadges[filterStatus]?.label}` : ''}</h3>
           <p>Khi bệnh nhân đăng ký khám với bạn, thông tin lịch hẹn sẽ hiển thị ở đây.</p>
           {filterStatus !== 'ALL' && (
@@ -242,8 +253,8 @@ const DoctorDashboard = () => {
                       <td><strong>{appt.patient_name}</strong></td>
                       <td>{appt.patient_email}</td>
                       <td style={{ whiteSpace: 'nowrap' }}>
-                        <div>📅 {appt.date}</div>
-                        <div>⏰ <strong>{appt.time}</strong></div>
+                        <div className="cell-time">{appt.time}</div>
+                        <div className="cell-date">{formatDateVN(appt.date)}</div>
                       </td>
                       <td className="cell-reason">{appt.reason || '—'}</td>
                       <td style={{ whiteSpace: 'nowrap' }}>
@@ -262,7 +273,7 @@ const DoctorDashboard = () => {
                                 style={{ whiteSpace: 'nowrap' }}
                                 title="Xác nhận tiếp nhận lịch khám bệnh này"
                               >
-                                ✓ Xác nhận khám
+                                Xác nhận
                               </button>
                               <button
                                 type="button"
@@ -272,7 +283,7 @@ const DoctorDashboard = () => {
                                 style={{ whiteSpace: 'nowrap' }}
                                 title="Hủy / Từ chối lịch hẹn"
                               >
-                                ✕ Hủy lịch
+                                Từ chối
                               </button>
                             </>
                           )}
@@ -295,7 +306,7 @@ const DoctorDashboard = () => {
                       setCompletingAppt(appt);
                       setDiagnosis(appt.diagnosis || '');
                       setPrescription(appt.prescription || ''); }}
-                > {isReached ? '🩺 Hoàn thành khám' : '⏳ Chưa đến giờ'}
+                > {isReached ? 'Ghi kết quả khám' : 'Chưa đến giờ'}
               </button>
             );
          })()
@@ -304,13 +315,13 @@ const DoctorDashboard = () => {
                 {/* Bước 3: Đã khám xong */}
                 {appt.status === 'COMPLETED' && (
                     <span className="text-muted-check" style={{ whiteSpace: 'nowrap' }}>
-                              ✓ Đã hoàn tất
+                              Đã hoàn tất
                     </span> )}
 
                       {/* Lịch đã hủy */}
                 {appt.status === 'CANCELLED' && (
                     <span className="text-muted-cancel" style={{ whiteSpace: 'nowrap' }}>
-                              ✕ Lịch đã hủy
+                              Đã hủy
                     </span> )}
                         </div>
                       </td>
@@ -324,16 +335,18 @@ const DoctorDashboard = () => {
       )}
 
   {completingAppt && (
-  <div className="modal-backdrop">
-    <div className= "diagnosis-modal">
-      <h3 style={{ marginTop: 0 }}>🩺 Kết quả khám bệnh</h3>
-      <p style={{ color: '#666' }}>Bệnh nhân: <strong>{completingAppt.patient_name}</strong> ({completingAppt.time} - {completingAppt.date})</p>
+  <div className="modal-overlay" onClick={() => setCompletingAppt(null)}>
+    <div className="modal-card diagnosis-modal" onClick={(e) => e.stopPropagation()}>
+      <h3>Kết quả khám</h3>
+      <p className="muted">Bệnh nhân: <strong>{completingAppt.patient_name}</strong> ({completingAppt.time} - {completingAppt.date})</p>
       
       <form onSubmit={handleCompleteWithDiagnosis}>
         <div className= "diagnosis-form-group">
-          <label>Chẩn đoán bệnh (*):</label>
+          <label htmlFor="diagnosis">Chẩn đoán</label>
           <input
+            id="diagnosis"
             type="text"
+            className="form-control"
             required
             placeholder="Ví dụ: Viêm họng cấp, sốt siêu vi..."
             value={diagnosis}
@@ -342,8 +355,10 @@ const DoctorDashboard = () => {
         </div>
 
         <div className= "diagnosis-form-group prescription-group">
-          <label>Đơn thuốc / Lời dặn:</label>
+          <label htmlFor="prescription">Đơn thuốc, lời dặn</label>
           <textarea
+            id="prescription"
+            className="form-control"
             rows="3"
             placeholder="Ví dụ: Paracetamol 500mg (2 lần/ngày), uống nhiều nước ấm, tái khám sau 3 ngày..."
             value={prescription}
@@ -354,7 +369,7 @@ const DoctorDashboard = () => {
         <div className= "diagnosis-modal-actions">
           <button type="button" className="btn btn-outline" onClick={() => setCompletingAppt(null)}>Hủy</button>
           <button type="submit" className="btn btn-primary" disabled={updatingId === completingAppt.id}>
-            {updatingId === completingAppt.id ? 'Đang lưu...' : 'Lưu kết quả & Hoàn thành'}
+            {updatingId === completingAppt.id ? 'Đang lưu...' : 'Lưu kết quả khám'}
            </button>
          </div>
        </form>

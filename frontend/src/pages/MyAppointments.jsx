@@ -1,25 +1,23 @@
-import React, { useState, useEffect } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
-import { io } from 'socket.io-client';
+import { createSocket } from '../services/socket';
 import AppointmentCard from '../components/AppointmentCard';
+import PaymentModal from '../components/PaymentModal';
 import Loading from '../components/Loading';
-
-const MORNING_SLOTS = ['08:00', '08:30', '09:00', '09:30', '10:00', '10:30'];
-const AFTERNOON_SLOTS = ['14:00', '14:30', '15:00', '15:30', '16:00', '16:30'];
-const ALL_SLOTS = [...MORNING_SLOTS, ...AFTERNOON_SLOTS];
-
-/** Returns true if the slot on dateStr is already in the past */
-const isSlotPast = (dateStr, slotTime) => {
-  const now = new Date();
-  const [h, m] = slotTime.split(':').map(Number);
-  const slotDate = new Date(dateStr);
-  slotDate.setHours(h, m, 0, 0);
-  return slotDate <= now;
-};
+import {
+  MORNING_SLOTS,
+  AFTERNOON_SLOTS,
+  ALL_SLOTS,
+  isSlotPast,
+  localToday,
+  formatDateVN,
+  formatVND
+} from '../utils/datetime';
 
 const MyAppointments = () => {
   const location = useLocation();
+  const navigate = useNavigate();
   const [appointments, setAppointments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -36,42 +34,86 @@ const MyAppointments = () => {
   const [editReason, setEditReason] = useState('');
   const [editSubmitting, setEditSubmitting] = useState(false);
   const [editError, setEditError] = useState('');
-  const [toast, setToast] = useState(location.state?.toast || null);
+  const [toast, setToast] = useState(
+    () => location.state?.toast || null
+  );
 
+  // --- Đặt cọc (SePay QR) ---
+  // Lưu id thay vì object để modal luôn đọc status mới nhất từ danh sách
+  const [payingId, setPayingId] = useState(location.state?.payAppointmentId || null);
+  const payingAppt = payingId ? appointments.find((a) => a.id === payingId) : null;
+
+  // Xoá state điều hướng (toast / payAppointmentId) để F5 không hiện lại
   useEffect(() => {
-    if (toast){
-      window.history.replaceState({}, document.title);
-
-    const timer = setTimeout(() => {
-      setToast(null); }, 4000);
-      return () => clearTimeout(timer); 
+    if (location.state) {
+      navigate(location.pathname, { replace: true, state: null });
     }
-  }, [toast]);
-
-  useEffect(() => {
-    loadAppointments();
-    const socket_url = import.meta.env.VITE_BACKEND_URL || "http://localhost:5005"; 
-    const socket = io(socket_url);
-    socket.on('appointment_updated', (data) => {
-      setAppointments((prevList) => prevList.map((item) =>
-        item.id === data.appointment_id ? { ...item, status: data.status, diagnosis: data.diagnosis, prescription: data.prescription } : item ) 
-      );
-    });
-    return () => {socket.disconnect(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const loadAppointments = async (silent=false) => {
+  useEffect(() => {
+    if (!toast) return undefined;
+    const timer = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  const loadAppointments = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
-    setError('');
+    if (!silent) setError('');
     try {
       const data = await api.getMyAppointments();
       setAppointments(data || []);
     } catch (err) {
-      setError(err.message || 'Không thể tải danh sách lịch hẹn của bạn.');
+      if (!silent) setError(err.message || 'Không thể tải danh sách lịch hẹn của bạn.');
     } finally {
       if (!silent) setLoading(false);
     }
-  };
+  }, []);
+
+  const refreshSilently = useCallback(() => loadAppointments(true), [loadAppointments]);
+
+  useEffect(() => {
+    loadAppointments();
+
+    const socket = createSocket();
+    if (!socket) return undefined;
+
+    // Bác sĩ xác nhận / huỷ / hoàn thành ca khám
+    socket.on('appointment_updated', (data) => {
+      setAppointments((prevList) =>
+        prevList.map((item) =>
+          item.id === data.appointment_id
+            ? {
+                ...item,
+                status: data.status,
+                diagnosis: data.diagnosis ?? item.diagnosis,
+                prescription: data.prescription ?? item.prescription
+              }
+            : item
+        )
+      );
+    });
+
+    // Webhook SePay báo đã nhận tiền đặt cọc -> lịch chuyển sang CONFIRMED
+    socket.on('payment_success', (data) => {
+      setAppointments((prevList) =>
+        prevList.map((item) =>
+          item.id === data.appointment_id ? { ...item, status: data.status || 'CONFIRMED' } : item
+        )
+      );
+      setToast({
+        type: 'success',
+        text: `Đã nhận ${formatVND(data.amount)} đặt cọc cho lịch hẹn #${data.appointment_id}. Lịch hẹn đã được xác nhận!`
+      });
+    });
+
+    // Socket lỗi/kết nối lại -> đồng bộ lại để không bỏ lỡ event
+    socket.on('connect', refreshSilently);
+
+    return () => {
+      socket.disconnect();
+    };
+  }, [loadAppointments, refreshSilently]);
 
   // --- Cancel (soft) ---
   const handleCancelAppointment = async (id) => {
@@ -82,12 +124,10 @@ const MyAppointments = () => {
     setActionMessage({ type: '', text: '' });
 
     try {
-      const res = await api.cancelAppointment(id);
-      setActionMessage({ type: 'success', text: 'Hủy lịch hẹn thành công.' });
-      // Update status in-list (soft cancel — record is kept with status CANCELLED)
-      setAppointments((prev) =>
-        prev.map((a) => (a.id === id ? (res?.appointment || { ...a, status: 'CANCELLED' }) : a))
-      );
+      // Backend trả 204 No Content (huỷ mềm — bản ghi vẫn giữ với status CANCELLED)
+      await api.cancelAppointment(id);
+      setActionMessage({ type: 'success', text: 'Đã hủy lịch hẹn.' });
+      setAppointments((prev) => prev.map((a) => (a.id === id ? { ...a, status: 'CANCELLED' } : a)));
     } catch (err) {
       setActionMessage({
         type: 'danger',
@@ -141,7 +181,7 @@ const MyAppointments = () => {
 
     // Client-side past guard
     if (isSlotPast(editDate, editTime)) {
-      setEditError('⚠️ Khung giờ đã chọn đã qua. Vui lòng chọn ngày hoặc giờ trong tương lai.');
+      setEditError('Khung giờ đã chọn đã qua. Vui lòng chọn ngày hoặc giờ trong tương lai.');
       return;
     }
 
@@ -157,16 +197,19 @@ const MyAppointments = () => {
       });
 
       const updated = res?.appointment;
+      // Giữ lại các field backend không trả trong response PATCH (diagnosis, prescription)
       setAppointments((prev) =>
-        prev.map((a) => (a.id === editingAppt.id ? updated || a : a))
+        prev.map((a) => (a.id === editingAppt.id ? { ...a, ...(updated || {}) } : a))
       );
-      setActionMessage({ type: 'success', text: 'Cập nhật lịch hẹn thành công.' });
+      setActionMessage({ type: 'success', text: 'Đã đổi lịch hẹn.' });
       handleCloseEdit();
     } catch (err) {
-      if (err.status === 409 || err.code === 'appointment_conflict') {
-        setEditError('⚠️ Bác sĩ đã có lịch khám vào khung giờ này. Vui lòng chọn giờ hoặc ngày khác.');
+      if (err.code === 'slot_blocked') {
+        setEditError('Khung giờ này đang có người khác thao tác. Vui lòng thử lại sau vài giây.');
+      } else if (err.status === 409 || err.code === 'appointment_conflict') {
+        setEditError('Bác sĩ đã có lịch khám vào khung giờ này. Vui lòng chọn giờ hoặc ngày khác.');
       } else if (err.details?.datetime) {
-        setEditError(`⚠️ ${err.details.datetime}`);
+        setEditError(`${err.details.datetime}`);
       } else {
         setEditError(err.message || 'Cập nhật lịch hẹn thất bại.');
       }
@@ -188,7 +231,7 @@ const MyAppointments = () => {
     ? appointments
     : appointments.filter((a) => a.status === activeTab);
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = localToday();
 
   return (
     <div className="page-container">
@@ -206,11 +249,11 @@ const MyAppointments = () => {
       )}
       <div className="page-header flex-between">
         <div>
-          <h2>Lịch Hẹn Của Tôi</h2>
-          <p>Theo dõi trạng thái và quản lý các lịch hẹn đã đăng ký</p>
+          <h1>Lịch hẹn của tôi</h1>
+          <p>Theo dõi trạng thái, đặt cọc và đổi lịch khám.</p>
         </div>
         <Link to="/doctors" className="btn btn-primary">
-          + Đặt lịch khám mới
+          Đặt lịch mới
         </Link>
       </div>
 
@@ -225,19 +268,18 @@ const MyAppointments = () => {
       {error && !loading && (
         <div className="alert alert-danger">
           <p>{error}</p>
-          <button className="btn btn-outline btn-sm" onClick={loadAppointments} style={{ marginTop: '0.5rem' }}>
+          <button className="btn btn-outline btn-sm" onClick={() => loadAppointments()} style={{ marginTop: '0.5rem' }}>
             Thử lại
           </button>
         </div>
       )}
 
       {!loading && !error && appointments.length === 0 && (
-        <div className="empty-state card">
-          <div className="empty-icon">📅</div>
-          <h3>Bạn chưa có lịch hẹn khám nào</h3>
-          <p>Hãy chọn bác sĩ và đặt lịch khám phù hợp với thời gian biểu của bạn.</p>
-          <Link to="/doctors" className="btn btn-primary" style={{ marginTop: '1rem' }}>
-            Khám phá danh sách bác sĩ
+        <div className="empty-state">
+          <h3>Chưa có lịch hẹn nào</h3>
+          <p>Chọn một bác sĩ và khung giờ phù hợp để tạo phiếu khám đầu tiên.</p>
+          <Link to="/doctors" className="btn btn-primary">
+            Chọn bác sĩ
           </Link>
         </div>
       )}
@@ -284,17 +326,12 @@ const MyAppointments = () => {
           </div>
 
           {filteredAppointments.length === 0 ? (
-            <div className="empty-state card" style={{ padding: '2.5rem 1.5rem', textAlign: 'center' }}>
-              <div style={{ fontSize: '2.5rem', marginBottom: '0.5rem' }}>🔍</div>
-              <h4>Không có lịch hẹn nào ở trạng thái này</h4>
-              <p style={{ color: 'var(--gray-500)', fontSize: '0.95rem', marginTop: '0.25rem' }}>
-                Bạn có thể chọn tab khác hoặc nhấn nút dưới đây để xem tất cả lịch hẹn.
-              </p>
+            <div className="empty-state">
+              <h3>Không có lịch hẹn ở trạng thái này</h3>
               <button
                 type="button"
                 className="btn btn-outline btn-sm"
                 onClick={() => setActiveTab('ALL')}
-                style={{ marginTop: '1rem' }}
               >
                 Xem tất cả lịch hẹn ({counts.ALL})
               </button>
@@ -307,6 +344,7 @@ const MyAppointments = () => {
                   appointment={appt}
                   onCancel={handleCancelAppointment}
                   onEdit={handleOpenEdit}
+                  onPay={(a) => setPayingId(a.id)}
                   isCancelling={cancellingId === appt.id}
                 />
               ))}
@@ -320,16 +358,16 @@ const MyAppointments = () => {
         <div className="modal-overlay" onClick={handleCloseEdit}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3>✏️ Sửa Lịch Hẹn <span style={{ color: 'var(--gray-500)', fontWeight: 400 }}>#{editingAppt.id}</span></h3>
+              <h3>Đổi lịch hẹn #{editingAppt.id}</h3>
               <button type="button" className="modal-close-btn" onClick={handleCloseEdit} aria-label="Đóng">✕</button>
             </div>
 
-            {editError && <div className="alert alert-danger" style={{ margin: '0 1.5rem 0.5rem' }}>{editError}</div>}
+            {editError && <div className="alert alert-danger modal-alert">{editError}</div>}
 
             <form onSubmit={handleEditSubmit} className="modal-body">
               {/* Doctor select */}
               <div className="form-group">
-                <label htmlFor="edit-doctor">Bác sĩ:</label>
+                <label htmlFor="edit-doctor">Bác sĩ</label>
                 <select
                   id="edit-doctor"
                   className="form-control"
@@ -351,7 +389,7 @@ const MyAppointments = () => {
 
               {/* Date */}
               <div className="form-group">
-                <label htmlFor="edit-date">Ngày hẹn (*):</label>
+                <label htmlFor="edit-date">Ngày khám</label>
                 <input
                   id="edit-date"
                   type="date"
@@ -366,9 +404,9 @@ const MyAppointments = () => {
 
               {/* Time slots */}
               <div className="form-group">
-                <label>Khung giờ (*):</label>
+                <label>Khung giờ</label>
                 <div className="slot-section">
-                  <span className="slot-period-title">🌅 Buổi sáng:</span>
+                  <span className="slot-period-title">Buổi sáng</span>
                   <div className="slots-grid">
                     {MORNING_SLOTS.map((slot) => {
                       const past = isSlotPast(editDate, slot);
@@ -376,7 +414,7 @@ const MyAppointments = () => {
                         <button
                           key={slot}
                           type="button"
-                          className={`slot-chip ${editTime === slot ? 'active' : ''} ${past ? 'slot-chip-disabled' : ''}`}
+                          className={`slot-chip ${editTime === slot ? 'active' : ''}`}
                           onClick={() => !past && setEditTime(slot)}
                           disabled={editSubmitting || past}
                           title={past ? 'Khung giờ này đã qua' : ''}
@@ -387,8 +425,8 @@ const MyAppointments = () => {
                     })}
                   </div>
                 </div>
-                <div className="slot-section" style={{ marginTop: '0.65rem' }}>
-                  <span className="slot-period-title">🌇 Buổi chiều:</span>
+                <div className="slot-section">
+                  <span className="slot-period-title">Buổi chiều</span>
                   <div className="slots-grid">
                     {AFTERNOON_SLOTS.map((slot) => {
                       const past = isSlotPast(editDate, slot);
@@ -396,7 +434,7 @@ const MyAppointments = () => {
                         <button
                           key={slot}
                           type="button"
-                          className={`slot-chip ${editTime === slot ? 'active' : ''} ${past ? 'slot-chip-disabled' : ''}`}
+                          className={`slot-chip ${editTime === slot ? 'active' : ''}`}
                           onClick={() => !past && setEditTime(slot)}
                           disabled={editSubmitting || past}
                           title={past ? 'Khung giờ này đã qua' : ''}
@@ -407,14 +445,14 @@ const MyAppointments = () => {
                     })}
                   </div>
                 </div>
-                <div className="selected-slot-preview" style={{ marginTop: '0.5rem' }}>
-                  Đã chọn: <strong>📅 {editDate}</strong> lúc <strong>⏰ {editTime}</strong>
+                <div className="selected-slot-preview">
+                  Lịch mới: <strong>{editTime}</strong>, ngày <strong>{formatDateVN(editDate)}</strong>
                 </div>
               </div>
 
               {/* Reason */}
               <div className="form-group">
-                <label htmlFor="edit-reason">Lý do / Triệu chứng:</label>
+                <label htmlFor="edit-reason">Lý do khám</label>
                 <textarea
                   id="edit-reason"
                   rows="3"
@@ -433,19 +471,28 @@ const MyAppointments = () => {
                   onClick={handleCloseEdit}
                   disabled={editSubmitting}
                 >
-                  Hủy bỏ
+                  Đóng
                 </button>
                 <button
                   type="submit"
                   className="btn btn-primary"
                   disabled={editSubmitting}
                 >
-                  {editSubmitting ? 'Đang lưu...' : 'Lưu thay đổi'}
+                  {editSubmitting ? 'Đang đổi lịch...' : 'Đổi lịch'}
                 </button>
               </div>
             </form>
           </div>
         </div>
+      )}
+
+      {/* ── Modal đặt cọc SePay QR ── */}
+      {payingAppt && (
+        <PaymentModal
+          appointment={payingAppt}
+          onClose={() => setPayingId(null)}
+          onRefresh={refreshSilently}
+        />
       )}
     </div>
   );

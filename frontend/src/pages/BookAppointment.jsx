@@ -3,30 +3,18 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { api } from '../services/api';
 import { AuthContext } from '../context/AuthContext';
 import Loading from '../components/Loading';
+import Icon from '../components/Icon';
+import { getDoctorImage } from '../utils/doctorImages';
 
-const MORNING_SLOTS = ['08:00', '08:30', '09:00', '09:30', '10:00', '10:30'];
-const AFTERNOON_SLOTS = ['14:00', '14:30', '15:00', '15:30', '16:00', '16:30'];
-const ALL_SLOTS = [...MORNING_SLOTS, ...AFTERNOON_SLOTS];
-
-/**
- * Returns true if the given slot (HH:MM) on the given date string (YYYY-MM-DD)
- * is already in the past relative to the current local time.
- */
-const isSlotPast = (dateStr, slotTime) => {
-  const now = new Date();
-  const [h, m] = slotTime.split(':').map(Number);
-  const slotDate = new Date(dateStr);
-  slotDate.setHours(h, m, 0, 0);
-  return slotDate <= now;
-};
-
-/**
- * Find the first future slot on today, or fall back to the first slot overall.
- */
-const getDefaultTime = (dateStr) => {
-  const future = ALL_SLOTS.find((s) => !isSlotPast(dateStr, s));
-  return future || ALL_SLOTS[0];
-};
+import {
+  MORNING_SLOTS,
+  AFTERNOON_SLOTS,
+  isSlotPast,
+  getDefaultTime,
+  localToday,
+  firstBookableDate,
+  formatDateVN
+} from '../utils/datetime';
 
 const BookAppointment = () => {
   const { doctorId } = useParams();
@@ -40,9 +28,9 @@ const BookAppointment = () => {
   const [success, setSuccess] = useState('');
 
   // Form states
-  const today = new Date().toISOString().split('T')[0];
-  const [date, setDate] = useState(today);
-  const [time, setTime] = useState(() => getDefaultTime(today));
+  const today = localToday();
+  const [date, setDate] = useState(firstBookableDate);
+  const [time, setTime] = useState(() => getDefaultTime(firstBookableDate()));
   const [reason, setReason] = useState('');
 
   useEffect(() => {
@@ -80,7 +68,7 @@ const BookAppointment = () => {
 
     // Client-side past check before sending to server
     if (isSlotPast(date, time)) {
-      setError('⚠️ Khung giờ đã chọn đã qua. Vui lòng chọn ngày hoặc giờ trong tương lai.');
+      setError('Khung giờ đã chọn đã qua. Vui lòng chọn ngày hoặc giờ trong tương lai.');
       return;
     }
 
@@ -89,26 +77,32 @@ const BookAppointment = () => {
     setSuccess('');
 
     try {
-      await api.bookAppointment({
+      const res = await api.bookAppointment({
         doctor_id: parseInt(doctorId, 10),
         date,
         time,
         reason: reason.trim()
       });
 
-      navigate("/my-appointments" , {
+      // Chuyển sang "Lịch hẹn của tôi" và tự mở QR đặt cọc 50.000đ cho lịch vừa tạo
+      navigate('/my-appointments', {
         state: {
+          payAppointmentId: res?.appointment?.id,
           toast: {
-            type: "success",
-            text: "🎉 Đặt lịch khám thành công! Lịch hẹn của bạn đã được ghi nhận."
+            type: 'success',
+            text: 'Đặt lịch thành công! Vui lòng đặt cọc 50.000đ để xác nhận lịch hẹn.'
           }
         }
       });
     } catch (err) {
-      if (err.status === 409 || err.code === 'appointment_conflict') {
-        setError('⚠️ Bác sĩ đã có lịch hẹn khám vào khung giờ này. Vui lòng chọn khung giờ hoặc ngày khám khác.');
+      if (err.code === 'slot_blocked') {
+        setError('Khung giờ này đang có người khác đặt. Vui lòng thử lại sau vài giây hoặc chọn giờ khác.');
+      } else if (err.status === 409 || err.code === 'appointment_conflict') {
+        setError('Bác sĩ đã có lịch hẹn khám vào khung giờ này. Vui lòng chọn khung giờ hoặc ngày khám khác.');
+      } else if (err.code === 'doctor_unavailable') {
+        setError('Bác sĩ hiện đang tạm ngừng nhận lịch hẹn.');
       } else if (err.details?.datetime) {
-        setError(`⚠️ ${err.details.datetime}`);
+        setError(`${err.details.datetime}`);
       } else {
         setError(err.message || 'Đặt lịch thất bại. Vui lòng kiểm tra lại thông tin.');
       }
@@ -121,52 +115,54 @@ const BookAppointment = () => {
     return <Loading message="Đang chuẩn bị thông tin đặt lịch..." />;
   }
 
+  const photo = doctor ? getDoctorImage(doctor.id) : null;
+
+  const renderSlots = (slots, title) => (
+    <div className="slot-section">
+      <span className="slot-period-title">{title}</span>
+      <div className="slots-grid">
+        {slots.map((slot) => {
+          const past = isSlotPast(date, slot);
+          return (
+            <button
+              key={slot}
+              type="button"
+              className={`slot-chip ${time === slot ? 'active' : ''}`}
+              aria-pressed={time === slot}
+              onClick={() => !past && setTime(slot)}
+              disabled={submitting || past}
+              title={past ? 'Khung giờ này đã qua' : undefined}
+            >
+              {slot}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
   return (
     <div className="page-container">
-      <div className="back-link">
-        <Link to={`/doctors/${doctorId}`}>← Quay lại hồ sơ bác sĩ</Link>
+      <Link to={`/doctors/${doctorId}`} className="back-link">
+        <Icon name="arrowLeft" size={16} /> Hồ sơ bác sĩ
+      </Link>
+
+      <div className="page-header">
+        <div>
+          <h1>Đặt lịch khám</h1>
+          <p>Chọn ngày, khung giờ và mô tả ngắn tình trạng sức khoẻ.</p>
+        </div>
       </div>
 
-      <div className="card booking-card">
-        <div className="booking-header">
-          <div className="booking-badge">🏥 PHIẾU ĐĂNG KÝ KHÁM TRỰC TUYẾN</div>
-          <h2>Đặt Lịch Khám Bệnh</h2>
-          <p>Điền thông tin và chọn thời gian thích hợp nhất để gặp bác sĩ</p>
-        </div>
+      <div className="booking-layout">
+        <form onSubmit={handleSubmit} className="panel booking-form">
+          {error && <div className="alert alert-danger">{error}</div>}
+          {success && <div className="alert alert-success">{success}</div>}
 
-        {doctor && (
-          <div className="booking-doctor-summary">
-            <div className="avatar-circle">
-              {doctor.full_name ? doctor.full_name.charAt(0).toUpperCase() : 'B'}
-            </div>
-            <div className="doctor-summary-info">
-              <h3>{doctor.full_name}</h3>
-              <div className="summary-tags">
-                <span className="badge badge-specialty">{doctor.specialty_name}</span>
-                <span className="summary-exp">⏱️ {doctor.experience || 0} năm kinh nghiệm</span>
-                {doctor.phone && <span className="summary-phone">📞 {doctor.phone}</span>}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {error && <div className="alert alert-danger">{error}</div>}
-        {success && <div className="alert alert-success">{success}</div>}
-
-        <form onSubmit={handleSubmit} className="booking-form">
-          <div className="form-group">
-            <label htmlFor="patient-info">Bệnh nhân đăng ký khám:</label>
-            <div className="patient-info-box">
-              <span className="patient-avatar">👤</span>
-              <div>
-                <strong>{user?.full_name || 'Bệnh nhân'}</strong>
-                <span className="patient-email">({user?.email || ''})</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="date">1. Chọn ngày hẹn khám (*):</label>
+          <fieldset className="form-step">
+            <legend>
+              <span className="form-step-num">1</span> Ngày khám
+            </legend>
             <input
               id="date"
               type="date"
@@ -176,80 +172,88 @@ const BookAppointment = () => {
               onChange={(e) => handleDateChange(e.target.value)}
               required
               disabled={submitting}
+              aria-label="Ngày khám"
             />
-          </div>
+          </fieldset>
 
-          <div className="form-group">
-            <label>2. Chọn khung giờ khám (*):</label>
+          <fieldset className="form-step">
+            <legend>
+              <span className="form-step-num">2</span> Khung giờ
+            </legend>
+            {renderSlots(MORNING_SLOTS, 'Buổi sáng')}
+            {renderSlots(AFTERNOON_SLOTS, 'Buổi chiều')}
+          </fieldset>
 
-            <div className="slot-section">
-              <span className="slot-period-title">🌅 Buổi sáng:</span>
-              <div className="slots-grid">
-                {MORNING_SLOTS.map((slot) => {
-                  const past = isSlotPast(date, slot);
-                  return (
-                    <button
-                      key={slot}
-                      type="button"
-                      className={`slot-chip ${time === slot ? 'active' : ''} ${past ? 'slot-chip-disabled' : ''}`}
-                      onClick={() => !past && setTime(slot)}
-                      disabled={submitting || past}
-                      title={past ? 'Khung giờ này đã qua' : ''}
-                    >
-                      {slot}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="slot-section" style={{ marginTop: '0.85rem' }}>
-              <span className="slot-period-title">🌇 Buổi chiều:</span>
-              <div className="slots-grid">
-                {AFTERNOON_SLOTS.map((slot) => {
-                  const past = isSlotPast(date, slot);
-                  return (
-                    <button
-                      key={slot}
-                      type="button"
-                      className={`slot-chip ${time === slot ? 'active' : ''} ${past ? 'slot-chip-disabled' : ''}`}
-                      onClick={() => !past && setTime(slot)}
-                      disabled={submitting || past}
-                      title={past ? 'Khung giờ này đã qua' : ''}
-                    >
-                      {slot}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="selected-slot-preview">
-              Lịch đã chọn: <strong>📅 {date}</strong> vào lúc <strong>⏰ {time}</strong>
-            </div>
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="reason">3. Triệu chứng hoặc lý do khám bệnh:</label>
+          <fieldset className="form-step">
+            <legend>
+              <span className="form-step-num">3</span> Lý do khám
+            </legend>
             <textarea
               id="reason"
               rows="3"
               className="form-control"
-              placeholder="Mô tả tóm tắt tình trạng sức khỏe, triệu chứng gặp phải..."
+              placeholder="Ví dụ: ho kéo dài 1 tuần, sốt nhẹ về chiều"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               disabled={submitting}
+              aria-label="Lý do khám"
             />
-          </div>
+          </fieldset>
 
-          <button
-            type="submit"
-            className="btn btn-primary btn-block btn-lg shadow-btn"
-            disabled={submitting || !doctor}
-          >
-            {submitting ? 'Đang gửi yêu cầu đặt lịch...' : 'Xác nhận Đặt Lịch Khám'}
+          <button type="submit" className="btn btn-primary btn-block btn-lg" disabled={submitting || !doctor}>
+            {submitting ? 'Đang đặt lịch...' : 'Đặt lịch và đặt cọc'}
           </button>
+          <p className="form-hint">
+            Sau khi đặt, bạn quét mã QR để đặt cọc 50.000đ. Lịch được xác nhận ngay khi hệ thống nhận tiền.
+          </p>
         </form>
+
+        <aside className="booking-aside">
+          <article className="ticket ticket-summary">
+            <div className="ticket-main">
+              <div className="ticket-brand">
+                <img src="/images/logo.webp" alt="" />
+                <span>Phiếu khám dự kiến</span>
+              </div>
+              {doctor && (
+                <div className="ticket-doctor">
+                  {photo ? (
+                    <img src={photo} alt="" className="ticket-doctor-photo" />
+                  ) : (
+                    <span className="ticket-doctor-photo doctor-card-initial" aria-hidden="true">
+                      {doctor.full_name?.trim()?.split(' ').pop()?.charAt(0) || 'B'}
+                    </span>
+                  )}
+                  <div>
+                    <h2 className="ticket-doctor-name">{doctor.full_name}</h2>
+                    <p className="ticket-doctor-role">
+                      {doctor.specialty_name}, {doctor.experience || 0} năm kinh nghiệm
+                    </p>
+                  </div>
+                </div>
+              )}
+              <dl className="meta-list compact">
+                <div>
+                  <dt>Bệnh nhân</dt>
+                  <dd>{user?.full_name || 'Bệnh nhân'}</dd>
+                </div>
+                <div>
+                  <dt>Email</dt>
+                  <dd>{user?.email}</dd>
+                </div>
+                <div>
+                  <dt>Đặt cọc</dt>
+                  <dd>50.000đ</dd>
+                </div>
+              </dl>
+            </div>
+            <aside className="ticket-stub">
+              <span className="ticket-stub-label">Giờ khám</span>
+              <span className="ticket-stub-big">{time}</span>
+              <span className="ticket-stub-unit">{formatDateVN(date)}</span>
+            </aside>
+          </article>
+        </aside>
       </div>
     </div>
   );

@@ -160,6 +160,14 @@ export const api = {
       headers: getHeaders(true)
     }),
 
+  // 12. Đặt cọc qua SePay - GET /api/payment/sepay/qr/:appointmentId
+  // Trả về: { amount, bank_brand, account_no, account_name, transfer_content, qr_image_url }
+  getSepayQr: (appointmentId) =>
+    request(`${BASE_URL}/payment/sepay/qr/${appointmentId}`, {
+      method: 'GET',
+      headers: getHeaders(true)
+    }),
+
   // Helper: Specialties
   getSpecialties: () =>
     request(`${BASE_URL}/specialties`, {

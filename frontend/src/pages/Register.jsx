@@ -68,11 +68,21 @@ const Register = () => {
 
   return (
     <div className="auth-page">
-      <div className="card auth-card">
+      <aside className="auth-aside" aria-hidden="true">
+        <div className="auth-aside-inner">
+          <img src="/images/logo.webp" alt="" className="auth-aside-logo" />
+          <p className="auth-aside-quote">Đặt khám trước, đến nơi là vào khám.</p>
+          <ul className="auth-aside-list">
+            <li>4 chuyên khoa, bác sĩ phụ trách riêng</li>
+            <li>Giữ giờ khám bằng đặt cọc 50.000đ qua QR</li>
+            <li>Nhận xác nhận ngay khi thanh toán xong</li>
+          </ul>
+        </div>
+      </aside>
+      <div className="auth-card">
         <div className="auth-header">
-          <div className="auth-icon">📝</div>
-          <h2>Đăng ký Bệnh nhân</h2>
-          <p>Tạo tài khoản để đặt lịch khám nhanh chóng và tiện lợi</p>
+          <h1>Tạo tài khoản bệnh nhân</h1>
+          <p>Chỉ cần họ tên, email và mật khẩu.</p>
         </div>
 
         {error && <div className="alert alert-danger">{error}</div>}
@@ -139,8 +149,8 @@ const Register = () => {
             />
           </div>
 
-          <button type="submit" className="btn btn-primary btn-block" disabled={loading}>
-            {loading ? 'Đang tạo tài khoản...' : 'Đăng ký ngay'}
+          <button type="submit" className="btn btn-primary btn-block btn-lg" disabled={loading}>
+            {loading ? 'Đang tạo tài khoản...' : 'Tạo tài khoản'}
           </button>
         </form>
 

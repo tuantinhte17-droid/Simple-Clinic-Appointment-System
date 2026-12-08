@@ -3,6 +3,7 @@ import { useParams, Link, useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 import Loading from '../components/Loading';
 import { getDoctorImage } from '../utils/doctorImages';
+import Icon from '../components/Icon';
 
 const DoctorDetail = () => {
   const { id } = useParams();
@@ -33,114 +34,102 @@ const DoctorDetail = () => {
     }
   };
 
+  const photo = doctor ? getDoctorImage(doctor.id) : null;
+  const unavailable = doctor && !doctor.available;
+
   return (
     <div className="page-container">
-      <div className="back-link">
-        <Link to="/doctors">← Quay lại danh sách bác sĩ</Link>
-      </div>
+      <Link to="/doctors" className="back-link">
+        <Icon name="arrowLeft" size={16} /> Danh sách bác sĩ
+      </Link>
 
-      {loading && <Loading message="Đang tải thông tin chi tiết bác sĩ..." />}
+      {loading && <Loading message="Đang tải hồ sơ bác sĩ..." />}
 
       {error && !loading && (
         <div className="alert alert-danger">
           <p>{error}</p>
-          <button className="btn btn-outline btn-sm" onClick={() => navigate('/doctors')} style={{ marginTop: '0.5rem' }}>
-            Xem danh sách bác sĩ khác
+          <button className="btn btn-outline btn-sm" onClick={() => navigate('/doctors')}>
+            Xem bác sĩ khác
           </button>
         </div>
       )}
 
       {!loading && !error && doctor && (
-        <div className="doctor-profile-layout">
-          {/* Header Profile Card */}
-          <div className="card doctor-profile-header-card">
-            <div className="doctor-profile-top">
-              {getDoctorImage(doctor.id) ? (
-                <img
-                  src={getDoctorImage(doctor.id)}
-                  alt={doctor.full_name}
-                  className="doctor-profile-real-avatar"
-                />
+        <div className="profile">
+          <section className="profile-hero">
+            <div className="profile-photo">
+              {photo ? (
+                <img src={photo} alt={doctor.full_name} />
               ) : (
-                <div className="avatar-circle large doctor-profile-avatar">
-                  {doctor.full_name ? doctor.full_name.charAt(0).toUpperCase() : 'B'}
-                </div>
+                <span className="doctor-card-initial" aria-hidden="true">
+                  {doctor.full_name?.trim()?.split(' ').pop()?.charAt(0) || 'B'}
+                </span>
               )}
-              <div className="doctor-profile-main-info">
-                <div className="doctor-detail-title-row">
-                  <h1 className="doctor-profile-name">{doctor.full_name}</h1>
-                  <span className="badge badge-specialty doctor-profile-badge">
-                    {doctor.specialty_name}
-                  </span>
-                </div>
-                <div className="doctor-profile-contacts">
-                  <span className="contact-chip">📧 {doctor.email}</span>
-                  {doctor.phone && <span className="contact-chip">📞 {doctor.phone}</span>}
-                  <span className="contact-chip status-chip-online">
-                    <span className="live-status-dot"></span>
-                    {doctor.available ? 'Đang nhận lịch khám' : 'Tạm ngưng nhận lịch'}
-                  </span>
-                </div>
-              </div>
-              <div className="doctor-profile-header-cta">
-                <Link to={`/book/${doctor.id}`} className="btn btn-primary btn-lg shadow-btn">
-                  📅 Đặt lịch khám với bác sĩ này
-                </Link>
-              </div>
             </div>
-          </div>
-
-          {/* Main Info Cards */}
-          <div className="doctor-profile-main-content">
-            {/* Box 1: Thông số chuyên môn */}
-            <div className="card doctor-info-card">
-              <h3 className="info-card-title">🩺 Thông tin chuyên môn</h3>
-              <div className="doctor-meta-list">
-                <div className="meta-list-row">
-                  <span className="meta-row-label">Chuyên khoa:</span>
-                  <span className="meta-row-val highlight-val">{doctor.specialty_name}</span>
-                </div>
-                <div className="meta-list-row">
-                  <span className="meta-row-label">Kinh nghiệm công tác:</span>
-                  <span className="meta-row-val">{doctor.experience || 0} năm</span>
-                </div>
-                <div className="meta-list-row">
-                  <span className="meta-row-label">Điện thoại liên hệ:</span>
-                  <span className="meta-row-val">{doctor.phone || 'Chưa cập nhật'}</span>
-                </div>
-                <div className="meta-list-row">
-                  <span className="meta-row-label">Giờ tiếp nhận khám:</span>
-                  <span className="meta-row-val">Thứ 2 – Thứ 7 (08:00 – 17:00)</span>
-                </div>
-                <div className="meta-list-row">
-                  <span className="meta-row-label">Đơn vị công tác:</span>
-                  <span className="meta-row-val">Group 9 - Phòng khám đa khoa</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Box 2: Giới thiệu chuyên môn */}
-            <div className="card doctor-info-card">
-              <h3 className="info-card-title">👨‍⚕️ Giới thiệu chuyên môn</h3>
-              <p className="doctor-bio-text">
-                {doctor.description || 'Bác sĩ chuyên khoa giàu kinh nghiệm và tận tâm với sức khỏe người bệnh.'}
+            <div className="profile-intro">
+              <span className="badge badge-specialty">{doctor.specialty_name}</span>
+              <h1 className="profile-name">{doctor.full_name}</h1>
+              <p className={`availability ${unavailable ? 'off' : 'on'}`}>
+                <span className="availability-dot" aria-hidden="true" />
+                {unavailable ? 'Tạm ngưng nhận lịch' : 'Đang nhận lịch khám'}
               </p>
+              <ul className="contact-list">
+                <li>
+                  <Icon name="mail" size={16} /> {doctor.email}
+                </li>
+                {doctor.phone && (
+                  <li>
+                    <Icon name="phone" size={16} /> {doctor.phone}
+                  </li>
+                )}
+              </ul>
+              {!unavailable && (
+                <Link to={`/book/${doctor.id}`} className="btn btn-primary btn-lg">
+                  Đặt lịch với bác sĩ
+                </Link>
+              )}
             </div>
+          </section>
 
-            {/* Box 3: Về chuyên khoa */}
-            {doctor.specialty_description && (
-              <div className="card doctor-info-card">
-                <h3 className="info-card-title">🏥 Về chuyên khoa {doctor.specialty_name}</h3>
-                <p className="doctor-bio-text">{doctor.specialty_description}</p>
-              </div>
-            )}
+          <div className="profile-body">
+            <section className="panel">
+              <h2 className="panel-title">Giới thiệu</h2>
+              <p className="prose">
+                {doctor.description || 'Bác sĩ chuyên khoa, nhận khám theo lịch hẹn trước.'}
+              </p>
+              {doctor.specialty_description && (
+                <>
+                  <h3 className="panel-subtitle">Về khoa {doctor.specialty_name}</h3>
+                  <p className="prose">{doctor.specialty_description}</p>
+                </>
+              )}
+            </section>
 
-            {/* Bottom Booking Button */}
-            <div className="doctor-detail-bottom-cta">
-              <Link to={`/book/${doctor.id}`} className="btn btn-primary btn-lg shadow-btn">
-                📅 Đặt lịch khám với bác sĩ này
-              </Link>
-            </div>
+            <aside className="panel">
+              <h2 className="panel-title">Thông tin khám</h2>
+              <dl className="meta-list">
+                <div>
+                  <dt>Chuyên khoa</dt>
+                  <dd>{doctor.specialty_name}</dd>
+                </div>
+                <div>
+                  <dt>Kinh nghiệm</dt>
+                  <dd>{doctor.experience || 0} năm</dd>
+                </div>
+                <div>
+                  <dt>Giờ nhận khám</dt>
+                  <dd>Thứ Hai – Thứ Bảy, 08:00 – 17:00</dd>
+                </div>
+                <div>
+                  <dt>Đặt cọc giữ chỗ</dt>
+                  <dd>50.000đ qua mã QR</dd>
+                </div>
+                <div>
+                  <dt>Nơi khám</dt>
+                  <dd>Phòng khám Đa khoa Group 9</dd>
+                </div>
+              </dl>
+            </aside>
           </div>
         </div>
       )}
