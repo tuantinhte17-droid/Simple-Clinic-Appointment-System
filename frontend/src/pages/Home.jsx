@@ -10,7 +10,7 @@ const HERO_SLIDES = [
   {
     id: 1,
     specialty_id: 1,
-    name: 'BS. CKII Nguyễn Văn An',
+    name: 'BS. CKII Nguyễn Nam Hải',
     specialty: 'Răng Hàm Mặt',
     title: 'Trưởng khoa Răng Hàm Mặt',
     experience: '12 năm kinh nghiệm',
@@ -75,7 +75,14 @@ const HERO_SLIDES = [
   }
 ];
 
-const ROTATE_MS = 7000;
+const SPECIALTY_TABS = HERO_SLIDES.reduce((tabs,s,idx) => {
+  if(!tabs.some((t) => t.specialty === s.specialty)) {
+    tabs.push({specialty:s.specialty, firstIdx: idx });
+  }
+  return tabs;
+}, []);
+
+const ROTATE_MS = 5000;
 
 const STEPS = [
   { title: 'Chọn bác sĩ', text: 'Lọc theo chuyên khoa hoặc tìm theo tên bác sĩ phụ trách.' },
@@ -151,7 +158,7 @@ const Home = () => {
               </div>
               <div>
                 <dt>Địa chỉ</dt>
-                <dd>123 Đường Y Dược, Hoàn Kiếm</dd>
+                <dd>868 Đường Láng, Đống Đa, Hà Nội</dd>
               </div>
             </dl>
           </div>
@@ -164,18 +171,21 @@ const Home = () => {
             onBlur={() => setPaused(false)}
           >
             <div className="specialty-switch" role="tablist" aria-label="Chọn chuyên khoa">
-              {HERO_SLIDES.map((s, idx) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={idx === current}
-                  className={`specialty-chip ${idx === current ? 'active' : ''}`}
-                  onClick={() => setCurrent(idx)}
+              {SPECIALTY_TABS.map((tab) => {
+                const active = slide.specialty === tab.specialty;
+                return (
+                  <button
+                    key={tab.specialty}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    className={`specialty-chip ${active ? 'active' : ''}`}
+                    onClick={() => setCurrent(tab.firstIdx)}
                 >
-                  {s.specialty}
+                  {tab.specialty}
                 </button>
-              ))}
+                );
+              })}
             </div>
 
             <article className="ticket ticket-hero" key={slide.id} aria-live="polite">
@@ -258,7 +268,7 @@ const Home = () => {
           <div className="page-container">
             <div className="cta-band">
               <div>
-                <h2>Lần đầu đặt khám tại Group 9?</h2>
+                <h2>Lần đầu đặt khám tại Tình Dũng?</h2>
                 <p>Tạo tài khoản bệnh nhân bằng email, mất chưa tới một phút.</p>
               </div>
               <div className="cta-band-actions">
@@ -279,7 +289,7 @@ const Home = () => {
           <div className="footer-brand">
             <img src="/images/logo.webp" alt="" />
             <div>
-              <strong>Phòng khám Đa khoa Group 9</strong>
+              <strong>Phòng Khám Đa Khoa Tình Dũng</strong>
               <p>Đặt lịch khám trực tuyến với bác sĩ chuyên khoa.</p>
             </div>
           </div>
@@ -301,11 +311,11 @@ const Home = () => {
           <div>
             <h4>Địa chỉ</h4>
             <ul>
-              <li>123 Đường Y Dược, Hoàn Kiếm, Hà Nội</li>
+              <li>868 Đường Láng, Đống Đa, Hà Nội</li>
             </ul>
           </div>
         </div>
-        <div className="page-container footer-bottom">© 2026 Phòng khám Đa khoa Group 9</div>
+        <div className="page-container footer-bottom">© 2026 Phòng Khám Đa Khoa Tình Dũng</div>
       </footer>
     </div>
   );
