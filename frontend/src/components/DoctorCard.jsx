@@ -4,46 +4,41 @@ import { getDoctorImage } from '../utils/doctorImages';
 
 const DoctorCard = ({ doctor }) => {
   const photo = getDoctorImage(doctor.id);
+  const unavailable = doctor.available === 0 || doctor.available === false;
 
   return (
-    <div className="card doctor-card">
-      <div className="doctor-card-header">
+    <article className="doctor-card">
+      <div className="doctor-card-photo">
         {photo ? (
-          <img src={photo} alt={doctor.full_name} className="doctor-thumb-photo" />
+          <img src={photo} alt={doctor.full_name} loading="lazy" />
         ) : (
-          <div className="avatar-circle">
-            {doctor.full_name ? doctor.full_name.charAt(0).toUpperCase() : 'B'}
-          </div>
+          <span className="doctor-card-initial" aria-hidden="true">
+            {doctor.full_name?.trim()?.split(' ').pop()?.charAt(0) || 'B'}
+          </span>
         )}
-        <div className="doctor-card-title-group">
-          <h3 className="doctor-name">{doctor.full_name}</h3>
-          <span className="badge badge-specialty">{doctor.specialty_name || 'Chuyên khoa'}</span>
-        </div>
+        {unavailable && <span className="doctor-card-flag">Tạm ngưng nhận lịch</span>}
       </div>
 
       <div className="doctor-card-body">
-        <div className="doctor-info-item">
-          <strong>Kinh nghiệm:</strong> {doctor.experience || 0} năm
-        </div>
-        {doctor.phone && (
-          <div className="doctor-info-item">
-            <strong>Điện thoại:</strong> {doctor.phone}
-          </div>
-        )}
-        <p className="doctor-desc">
-          {doctor.description || 'Bác sĩ chuyên khoa giàu kinh nghiệm và tận tâm với bệnh nhân.'}
+        <span className="badge badge-specialty">{doctor.specialty_name || 'Chuyên khoa'}</span>
+        <h3 className="doctor-card-name">
+          <Link to={`/doctors/${doctor.id}`}>{doctor.full_name}</Link>
+        </h3>
+        <p className="doctor-card-exp">{doctor.experience || 0} năm kinh nghiệm</p>
+        <p className="doctor-card-desc">
+          {doctor.description || 'Bác sĩ chuyên khoa, nhận khám theo lịch hẹn trước.'}
         </p>
       </div>
 
       <div className="doctor-card-actions">
-        <Link to={`/doctors/${doctor.id}`} className="btn btn-outline">
-          Xem chi tiết
+        <Link to={`/book/${doctor.id}`} className={`btn btn-primary btn-sm ${unavailable ? 'is-disabled' : ''}`} aria-disabled={unavailable}>
+          Đặt lịch
         </Link>
-        <Link to={`/book/${doctor.id}`} className="btn btn-primary">
-          Đặt lịch khám
+        <Link to={`/doctors/${doctor.id}`} className="btn btn-ghost btn-sm">
+          Xem hồ sơ
         </Link>
       </div>
-    </div>
+    </article>
   );
 };
 

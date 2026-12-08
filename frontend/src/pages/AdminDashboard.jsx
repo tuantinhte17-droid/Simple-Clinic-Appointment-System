@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
 import Loading from '../components/Loading';
+import { formatDateVN } from '../utils/datetime';
 
 const statusBadges = {
   PENDING: { label: 'Chờ xác nhận', class: 'badge-pending' },
@@ -148,8 +149,8 @@ const AdminDashboard = () => {
     <div className="page-container">
       <div className="page-header flex-between">
         <div>
-          <h2>Quản Trị Hệ Thống</h2>
-          <p>Quản lý nhân sự y tế, bệnh nhân và lịch hẹn</p>
+          <h1>Quản trị phòng khám</h1>
+          <p>Bác sĩ, bệnh nhân và toàn bộ lịch hẹn.</p>
         </div>
         {activeTab === 'doctors' && (
           <button
@@ -157,7 +158,7 @@ const AdminDashboard = () => {
             className="btn btn-primary"
             onClick={() => setShowAddForm(!showAddForm)}
           >
-            {showAddForm ? 'Đóng biểu mẫu' : '+ Thêm Bác sĩ Mới'}
+            {showAddForm ? 'Đóng biểu mẫu' : 'Thêm bác sĩ'}
           </button>
         )}
       </div>
@@ -202,14 +203,14 @@ const AdminDashboard = () => {
       )}
 
       {activeTab === 'doctors' && showAddForm && (
-        <div className="card form-card" style={{ marginBottom: '2rem' }}>
-          <h3>Thêm Bác Sĩ Mới Vào Hệ Thống</h3>
+        <div className="panel form-card">
+          <h3 className="panel-title">Thêm bác sĩ</h3>
           {formError && <div className="alert alert-danger">{formError}</div>}
 
           <form onSubmit={handleCreateDoctor}>
             <div className="form-row">
               <div className="form-group col">
-                <label htmlFor="full_name">Họ và tên bác sĩ (*):</label>
+                <label htmlFor="full_name">Họ và tên bác sĩ</label>
                 <input
                   id="full_name"
                   name="full_name"
@@ -223,7 +224,7 @@ const AdminDashboard = () => {
               </div>
 
               <div className="form-group col">
-                <label htmlFor="email">Email đăng nhập (*):</label>
+                <label htmlFor="email">Email đăng nhập</label>
                 <input
                   id="email"
                   name="email"
@@ -239,7 +240,7 @@ const AdminDashboard = () => {
 
             <div className="form-row">
               <div className="form-group col">
-                <label htmlFor="password">Mật khẩu khởi tạo (*):</label>
+                <label htmlFor="password">Mật khẩu khởi tạo</label>
                 <input
                   id="password"
                   name="password"
@@ -253,7 +254,7 @@ const AdminDashboard = () => {
               </div>
 
               <div className="form-group col">
-                <label htmlFor="specialty_id">Chuyên khoa (*):</label>
+                <label htmlFor="specialty_id">Chuyên khoa</label>
                 <select
                   id="specialty_id"
                   name="specialty_id"
@@ -273,7 +274,7 @@ const AdminDashboard = () => {
 
             <div className="form-row">
               <div className="form-group col">
-                <label htmlFor="phone">Số điện thoại liên hệ:</label>
+                <label htmlFor="phone">Số điện thoại liên hệ</label>
                 <input
                   id="phone"
                   name="phone"
@@ -286,7 +287,7 @@ const AdminDashboard = () => {
               </div>
 
               <div className="form-group col">
-                <label htmlFor="experience">Số năm kinh nghiệm:</label>
+                <label htmlFor="experience">Số năm kinh nghiệm</label>
                 <input
                   id="experience"
                   name="experience"
@@ -300,7 +301,7 @@ const AdminDashboard = () => {
             </div>
 
             <div className="form-group">
-              <label htmlFor="description">Mô tả tóm tắt năng lực / chuyên môn:</label>
+              <label htmlFor="description">Mô tả tóm tắt năng lực / chuyên môn</label>
               <textarea
                 id="description"
                 name="description"
@@ -326,7 +327,7 @@ const AdminDashboard = () => {
                 className="btn btn-primary"
                 disabled={submitting}
               >
-                {submitting ? 'Đang lưu thông tin...' : 'Tạo Bác Sĩ'}
+                {submitting ? 'Đang thêm...' : 'Thêm bác sĩ'}
               </button>
             </div>
           </form>
@@ -373,7 +374,7 @@ const AdminDashboard = () => {
                     <td>
                       <button
                         type="button"
-                        className="btn btn-sm btn-danger-outline"
+                        className="btn btn-sm btn-danger-ghost"
                         onClick={() => handleDeleteDoctor(doc)}
                         disabled={deletingId === doc.id}
                       >
@@ -411,7 +412,7 @@ const AdminDashboard = () => {
                     <td>#{pat.id}</td>
                     <td><strong>{pat.full_name}</strong></td>
                     <td>{pat.email}</td>
-                    <td>{new Date(pat.created_at).toLocaleDateString()}</td>
+                    <td>{pat.created_at ? new Date(pat.created_at).toLocaleDateString('vi-VN') : '—'}</td>
                   </tr>
                 ))}
                 {patients.length === 0 && (
@@ -447,8 +448,8 @@ const AdminDashboard = () => {
                       <td><strong>{appt.patient_name}</strong><br/><small>{appt.patient_email}</small></td>
                       <td><strong>{appt.doctor_name}</strong><br/><small>{appt.specialty_name}</small></td>
                       <td>
-                        📅 {appt.date}<br/>
-                        ⏰ <strong>{appt.time}</strong>
+                        <div className="cell-time">{appt.time}</div>
+                        <div className="cell-date">{formatDateVN(appt.date)}</div>
                       </td>
                       <td>
                         <span className={`badge ${badge.class}`}>{badge.label}</span>

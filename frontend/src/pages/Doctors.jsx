@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
 import DoctorCard from '../components/DoctorCard';
 import Loading from '../components/Loading';
+import Icon from '../components/Icon';
 
 const Doctors = () => {
   const [doctors, setDoctors] = useState([]);
@@ -47,39 +48,44 @@ const Doctors = () => {
     <div className="page-container">
       <div className="page-header">
         <div>
-          <h2>Đội Ngũ Bác Sĩ Chuyên Khoa</h2>
-          <p>Lựa chọn bác sĩ uy tín để đặt lịch khám nhanh chóng</p>
+          <h1>Đội ngũ bác sĩ</h1>
+          <p>Chọn bác sĩ theo chuyên khoa rồi đặt lịch khám trực tuyến.</p>
         </div>
       </div>
 
-      <div className="filter-bar card">
-        <div className="filter-group">
-          <label htmlFor="search">Tìm kiếm bác sĩ:</label>
+      <div className="filter-bar">
+        <label className="search-field" htmlFor="search">
+          <Icon name="search" size={18} />
+          <span className="sr-only">Tìm kiếm bác sĩ</span>
           <input
             id="search"
-            type="text"
-            className="form-control"
-            placeholder="Tìm theo tên bác sĩ hoặc chuyên khoa..."
+            type="search"
+            placeholder="Tìm theo tên bác sĩ hoặc chuyên khoa"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
           />
-        </div>
+        </label>
 
-        <div className="filter-group">
-          <label htmlFor="specialty">Chuyên khoa:</label>
-          <select
-            id="specialty"
-            className="form-control"
-            value={selectedSpecialty}
-            onChange={(e) => setSelectedSpecialty(e.target.value)}
+        <div className="chip-row" role="group" aria-label="Lọc theo chuyên khoa">
+          <button
+            type="button"
+            className={`chip ${selectedSpecialty === 'ALL' ? 'active' : ''}`}
+            aria-pressed={selectedSpecialty === 'ALL'}
+            onClick={() => setSelectedSpecialty('ALL')}
           >
-            <option value="ALL">Tất cả chuyên khoa</option>
-            {specialties.map((spec) => (
-              <option key={spec.id} value={spec.id}>
-                {spec.name}
-              </option>
-            ))}
-          </select>
+            Tất cả
+          </button>
+          {specialties.map((spec) => (
+            <button
+              key={spec.id}
+              type="button"
+              className={`chip ${String(selectedSpecialty) === String(spec.id) ? 'active' : ''}`}
+              aria-pressed={String(selectedSpecialty) === String(spec.id)}
+              onClick={() => setSelectedSpecialty(spec.id)}
+            >
+              {spec.name}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -95,10 +101,19 @@ const Doctors = () => {
       )}
 
       {!loading && !error && filteredDoctors.length === 0 && (
-        <div className="empty-state card">
-          <div className="empty-icon">🩺</div>
-          <h3>Không tìm thấy bác sĩ phù hợp</h3>
-          <p>Hãy thử tìm kiếm với từ khóa khác hoặc bỏ chọn bộ lọc chuyên khoa.</p>
+        <div className="empty-state">
+          <h3>Không có bác sĩ khớp với bộ lọc</h3>
+          <p>Thử từ khoá khác hoặc chọn "Tất cả" chuyên khoa.</p>
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => {
+              setSearchTerm('');
+              setSelectedSpecialty('ALL');
+            }}
+          >
+            Xoá bộ lọc
+          </button>
         </div>
       )}
 
