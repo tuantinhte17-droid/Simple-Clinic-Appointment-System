@@ -126,7 +126,7 @@ const DoctorDetail = () => {
                 </div>
                 <div>
                   <dt>Nơi khám</dt>
-                  <dd>Phòng khám Đa khoa Group 9</dd>
+                  <dd>Phòng Khám Đa Khoa - Tình Dũng</dd>
                 </div>
               </dl>
             </aside>

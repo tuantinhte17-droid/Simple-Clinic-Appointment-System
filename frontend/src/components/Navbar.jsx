@@ -39,8 +39,8 @@ const Navbar = () => {
         <Link to={brandLink} className="navbar-brand">
           <img src="/images/logo.webp" alt="" className="brand-logo-img" />
           <span className="brand-text">
-            <strong>Group 9</strong>
-            <span>Phòng khám Đa khoa</span>
+            <strong>Tình Dũng</strong>
+            <span>Phòng Khám Đa Khoa</span>
           </span>
         </Link>
 

@@ -17,8 +17,6 @@ const isAppointmentTimeReached = (dateStr, timeStr) => {
   return !!apptDate && new Date() >= apptDate;
 };
 
-
-
 const DoctorDashboard = () => {
   const [appointments, setAppointments] = useState([]);
   const [loading, setLoading] = useState(true);
