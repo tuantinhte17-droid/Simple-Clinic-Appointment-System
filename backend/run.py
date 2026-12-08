@@ -14,5 +14,8 @@ if __name__ == '__main__':
     print(f" Server running at: http://localhost:{port}")
     print(f" API Health check: http://localhost:{port}/api/health")
     print("==================================================")
-    socket_io.run(app, host=host, port=port, debug=debug, use_reloader=False)
+    # run.py chỉ dùng cho local dev; production chạy qua gunicorn.
+    # Flask-SocketIO chặn server Werkzeug khi debug=False nếu không bật cờ này.
+    socket_io.run(app, host=host, port=port, debug=debug, use_reloader=False,
+                  allow_unsafe_werkzeug=True)
 

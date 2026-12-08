@@ -5,6 +5,7 @@ import hashlib
 import urllib.parse
 from flask import Blueprint, request, jsonify, Request
 from .models import Appointment
+from .routes import notify_doctor
 from .auth import token_required
 from .extensions import socket_io, redis_client, user_room
 from .database import execute_db, get_db
@@ -204,6 +205,13 @@ def sepay_webhook():
             'doctor_id': appt['doctor_id']
         }
         socket_io.emit('payment_success', event, to=user_room(appt['patient_id']))
+
+        # Báo cho bác sĩ phụ trách để dashboard tự làm mới
+        notify_doctor(appt['doctor_id'], 'appointment_changed', {
+            'appointment_id': appointment_id,
+            'action': 'paid',
+            'status': 'CONFIRMED'
+        })
 
     return jsonify({
         "success": True,

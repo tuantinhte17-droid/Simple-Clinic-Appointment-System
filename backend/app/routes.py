@@ -26,6 +26,12 @@ ALLOWED_TRANSITIONS = {
     'CANCELLED': set(),
 }
 
+def notify_doctor(doctor_id, event, payload):
+    """Gửi socket event tới room riêng của bác sĩ (doctor_id là doctors.id)."""
+    doctor = Doctor.find_by_id(doctor_id)
+    if doctor:
+        socket_io.emit(event, payload, to=user_room(doctor['user_id']))
+
 def parse_appt_datetime(date_str, time_str):
     try:
         return datetime.strptime(f"{date_str} {time_str}", '%Y-%m-%d %H:%M').replace(tzinfo=VN_TZ)
@@ -223,6 +229,12 @@ def cancel_appointment(current_user, appointment_id):
     # Huỷ mềm: giữ bản ghi + lịch sử thanh toán (không DELETE)
     if not Appointment.cancel(appointment_id):
        return status_changed_response()
+
+    notify_doctor(appt['doctor_id'], 'appointment_changed', {
+        'appointment_id': appointment_id,
+        'action': 'cancelled',
+        'status': 'CANCELLED'
+    })
     return "", 204
 
 @api_bp.patch('/appointments/<int:appointment_id>')
@@ -297,6 +309,23 @@ def edit_appointment(current_user, appointment_id):
             return status_changed_response()
 
     updated_appt = Appointment.find_by_id(appointment_id)
+
+    if new_doctor_id != appt['doctor_id']:
+        # Bác sĩ cũ: lịch đã được chuyển đi; bác sĩ mới: như một lịch mới được đặt
+        notify_doctor(appt['doctor_id'], 'appointment_changed', {
+            'appointment_id': appointment_id,
+            'action': 'reassigned'
+        })
+        notify_doctor(new_doctor_id, 'new_appt_created', {
+            'appointment': updated_appt,
+            'doctor_id': new_doctor_id
+        })
+    else:
+        notify_doctor(new_doctor_id, 'appointment_changed', {
+            'appointment_id': appointment_id,
+            'action': 'updated'
+        })
+
     return jsonify({
         "message": "Appointment updated successfully.",
         "appointment": updated_appt
@@ -446,7 +475,8 @@ def delete_doctor(current_user, doctor_id):
 
     try:
         Doctor.delete(doctor_id)
-    except pg_errors.ForeignKeyViolation:
+    except (pg_errors.ForeignKeyViolation, pg_errors.RestrictViolation):
+        # ON DELETE RESTRICT ném RestrictViolation, NO ACTION ném ForeignKeyViolation
         return error_response(
             "doctor_has_payments",
             "Bác sĩ có lịch hẹn đã thanh toán, không thể xoá. Hãy chuyển sang trạng thái ngừng nhận lịch.",
