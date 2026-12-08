@@ -21,7 +21,7 @@ def test_get_doctor_detail_success(client):
     assert doc['id'] == 1
     assert 'full_name' in doc
     assert 'specialty_name' in doc
-    assert doc['specialty_name'] == 'Nội khoa'
+    assert doc['specialty_name'] == 'Răng Hàm Mặt'
 
 def test_get_doctor_detail_not_found(client):
     res = client.get('/api/doctors/99999')
