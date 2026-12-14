@@ -1,7 +1,4 @@
-// Frontend API Service - Centralized HTTP client
-// Matches REST API Contract: Page 5 & Page 9
-
-const BASE_URL = import.meta.env.VITE_API_URL || '/api';
+const BASE_URL = import.meta.env.VITE_API_URL;
 
 const getHeaders = (includeAuth = true) => {
   const headers = {
@@ -59,7 +56,6 @@ const request = async (url, options = {}) => {
 };
 
 export const api = {
-  // 1. Register (Patient) - POST /api/register
   register: (payload) =>
     request(`${BASE_URL}/register`, {
       method: 'POST',
